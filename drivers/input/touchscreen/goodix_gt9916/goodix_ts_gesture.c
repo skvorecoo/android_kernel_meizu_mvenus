@@ -83,17 +83,24 @@ static void gsx_fod_up_work(struct work_struct *work)
 	int ret;
 
 	mutex_lock(&gsx->lock);
-	if (atomic_read(&gsx->registered) && gsx->fod_pressed) {
-		gsx_release_fod(gsx);
-		if (gsx->active && atomic_read(&cd->suspended) &&
-		    (cd->gesture_type & GESTURE_FOD_PRESS)) {
-			ret = goodix_m2468_set_gio4(cd, false);
-			if (ret)
-				ts_err("M2468 GIO4 timeout disable failed: %d", ret);
-			/* Stock re-enables GIO4 three seconds after the timeout. */
-			gsx->gio4_rearm_pending = true;
-			mod_delayed_work(system_wq, &gsx->gio4_rearm_work,
-					 msecs_to_jiffies(GOODIX_M2468_FOD_TIMEOUT_MS));
+	if (atomic_read(&gsx->registered)) {
+		if (gsx->fod_pressed) {
+			gsx_release_fod(gsx);
+			if (gsx->active && atomic_read(&cd->suspended) &&
+			    (cd->gesture_type & GESTURE_FOD_PRESS)) {
+				ret = goodix_m2468_set_gio4(cd, false);
+				if (ret)
+					ts_err("M2468 GIO4 timeout disable failed: %d", ret);
+				/* Stock re-enables GIO4 three seconds after the timeout. */
+				gsx->gio4_rearm_pending = true;
+				mod_delayed_work(system_wq, &gsx->gio4_rearm_work,
+						 msecs_to_jiffies(GOODIX_M2468_FOD_TIMEOUT_MS));
+			}
+		} else if (!gsx->active && !atomic_read(&cd->suspended) &&
+			   cd->fod_reported && !cd->fod_status) {
+			input_report_key(cd->input_dev, GOODIX_M2468_FOD_KEY, 0);
+			input_sync(cd->input_dev);
+			cd->fod_reported = false;
 		}
 	}
 	mutex_unlock(&gsx->lock);
@@ -604,11 +611,25 @@ static int gsx_gesture_before_resume(struct goodix_ts_core *cd,
 	int ret;
 
 	if (cd->is_m2468) {
+		bool handed_off_fod = false;
+
 		cancel_delayed_work_sync(&gsx->fod_up_work);
 		cancel_delayed_work_sync(&gsx->gio4_rearm_work);
 		mutex_lock(&gsx->lock);
 		gsx->gio4_rearm_pending = false;
-		gsx_release_fod(gsx);
+		if (gsx->fod_pressed) {
+			/* Release synthetic MT slot, but keep KEY_PAUSE_RECORD
+			 * asserted across resume so libgf_hal completes the
+			 * ongoing AOD FOD capture without GF_ERROR_TOO_FAST. */
+			input_report_key(cd->input_dev, BTN_TOUCH, 0);
+			input_mt_slot(cd->input_dev, 0);
+			input_mt_report_slot_state(cd->input_dev, MT_TOOL_FINGER, false);
+			input_sync(cd->input_dev);
+			gsx->fod_pressed = false;
+			cd->fod_status = 0;
+			cd->fod_reported = true;
+			handed_off_fod = true;
+		}
 		/* Requested bits may have changed while asleep. */
 		if (gsx->wake_armed) {
 			ret = disable_irq_wake(cd->irq);
@@ -623,6 +644,12 @@ static int gsx_gesture_before_resume(struct goodix_ts_core *cd,
 		ret = hw_ops->reset(cd, GOODIX_NORMAL_RESET_DELAY_MS);
 		if (!ret)
 			gsx->active = false;
+		if (handed_off_fod) {
+			/* Fallback release if finger lifted during IC reset
+			 * and no normal EVENT_TOUCH IRQ arrives afterwards. */
+			mod_delayed_work(system_wq, &gsx->fod_up_work,
+					 msecs_to_jiffies(200));
+		}
 out:
 		mutex_unlock(&gsx->lock);
 		return ret ? ret : EVT_CANCEL_RESUME;
