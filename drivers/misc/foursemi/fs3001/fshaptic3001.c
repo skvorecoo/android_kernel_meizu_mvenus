@@ -2263,7 +2263,7 @@ static enum led_brightness fs3001_haptic_brightness_get(struct led_classdev*cdev
 	return fs3001->amplitude;
 }
 
-static void fs3001_haptic_brightness_set(struct led_classdev *cdev, enum led_brightness level)
+static int fs3001_haptic_brightness_set(struct led_classdev *cdev, enum led_brightness level)
 {
 	struct fs3001 *fs3001 = container_of(cdev, struct fs3001, vib_dev);
 
@@ -2271,15 +2271,15 @@ static void fs3001_haptic_brightness_set(struct led_classdev *cdev, enum led_bri
 	if (!fs3001->ram_init) 
 	{
 		pr_err("%s:ram init failed, not allow to play!\n", FSERROR);
-		return;
+		return 0;
 	}
 	if (fs3001->ram_update_flag < 0)
 	{
-		return;
+		return 0;
 	}
 		
-	fs3001->amplitude = level;
 	mutex_lock(&fs3001->lock);
+	fs3001->amplitude = level;
 	fs3001_haptic_stop(fs3001);
 	if (fs3001->amplitude > 0) 
 	{
@@ -2288,6 +2288,7 @@ static void fs3001_haptic_brightness_set(struct led_classdev *cdev, enum led_bri
 		fs3001_haptic_play_wav_seq(fs3001, fs3001->amplitude);
 	}
 	mutex_unlock(&fs3001->lock);
+	return 0;
 }
 #endif
 
@@ -4802,7 +4803,13 @@ int fs3001_vibrator_init(struct fs3001 *fs3001)
        pr_info("loaded in leds_cdev framework!\n");
        fs3001->vib_dev.name = "vibrator";
        fs3001->vib_dev.brightness_get = fs3001_haptic_brightness_get;
-       fs3001->vib_dev.brightness_set = fs3001_haptic_brightness_set;
+       fs3001->vib_dev.brightness_set_blocking = fs3001_haptic_brightness_set;
+       /*
+        * Block LED trigger/brightness sysfs writes so AOSP init.rc writing
+        * "transient" to /sys/class/leds/vibrator/trigger returns -EBUSY instead
+        * of colliding with and deleting our activate/duration/state attributes.
+        */
+       fs3001->vib_dev.flags |= LED_SYSFS_DISABLE;
  
  
        ret = devm_led_classdev_register(&fs3001->i2c->dev, &fs3001->vib_dev);
