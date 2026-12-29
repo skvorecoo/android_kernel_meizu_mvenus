@@ -189,6 +189,7 @@ struct foursemi
 	bool IsUsedIRQ;
 
 	unsigned int fs3001_i2c_addr;
+	unsigned int boot_f0;
 	int reset_gpio;
 	int irq_gpio;
 	int reset_gpio_ret;

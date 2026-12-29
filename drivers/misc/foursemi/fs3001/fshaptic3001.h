@@ -38,7 +38,6 @@ typedef struct led_classdev cdev_t;
 #endif
 
 #define FS3001_I2C_RETRIES		(5)
-#define FS3001_I2C_RETRIES		(5)
 #define FS3001_RTP_NAME_MAX		(64)
 #define FS3001_SEQUENCER_SIZE		(8)
 #define FS3001_SEQUENCER_LOOP_SIZE	(4)
